@@ -7,6 +7,9 @@ import time
 import webbrowser
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.request import urlopen
+from urllib.error import URLError
+import json
 
 import aw_core
 from PyQt6 import QtCore
@@ -21,6 +24,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .manager import Manager, Module
+from .miniwindow import MiniWindow
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +95,7 @@ class TrayIcon(QSystemTrayIcon):
         self.manager = manager
         self.testing = testing
         self._restart_timestamps: Dict[str, List[float]] = {}
+        self._mini_window: Optional[MiniWindow] = None
 
         if port is None:
             port = 5666 if testing else 5600
@@ -120,6 +125,20 @@ class TrayIcon(QSystemTrayIcon):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             open_webui(self.root_url)
 
+    def _open_tag_untagged(self) -> None:
+        try:
+            resp = urlopen(f"{self.root_url}/api/0/tags/last-untagged")
+            data = json.loads(resp.read())
+            if data.get("start") and data.get("end"):
+                start = data["start"].replace("+00:00", "Z").replace(":", "%3A")
+                end = data["end"].replace("+00:00", "Z").replace(":", "%3A")
+                open_url(f"{self.root_url}/settings/tags?start={start}&end={end}")
+            else:
+                open_url(f"{self.root_url}/settings/tags")
+        except URLError:
+            logger.warning("Could not reach server for tag last untagged")
+            open_url(f"{self.root_url}/settings/tags")
+
     def _build_rootmenu(self) -> None:
         menu = QMenu(self._parent)
 
@@ -130,6 +149,11 @@ class TrayIcon(QSystemTrayIcon):
         # openWebUIIcon = QIcon.fromTheme("open")
         menu.addAction("Open Dashboard", lambda: open_webui(self.root_url))
         menu.addAction("Open API Browser", lambda: open_apibrowser(self.root_url))
+
+        menu.addSeparator()
+
+        menu.addAction("Tag last untagged time", lambda: self._open_tag_untagged())
+        menu.addAction("Show mini window", lambda: self._show_mini_window())
 
         menu.addSeparator()
 
@@ -226,6 +250,13 @@ class TrayIcon(QSystemTrayIcon):
             QtCore.QTimer.singleShot(5000, check_module_status)
 
         QtCore.QTimer.singleShot(5000, check_module_status)
+
+    def _show_mini_window(self) -> None:
+        if self._mini_window is None:
+            self._mini_window = MiniWindow(self.root_url)
+        self._mini_window.show()
+        self._mini_window.raise_()
+        self._mini_window.activateWindow()
 
     def _build_modulemenu(self, moduleMenu: QMenu) -> None:
         moduleMenu.clear()
